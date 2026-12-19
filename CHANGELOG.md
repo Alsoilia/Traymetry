@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.10.1
+
+- Click Memory to see the five processes using the most physical RAM.
+- Dismiss the pinned context menu with a click outside it, including when
+  the widget has no background and another application receives the click.
+
 ## 0.10.0
 
 - Open CPU, GPU, FPS and network details from their cards in compact and

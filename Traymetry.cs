@@ -841,6 +841,80 @@ namespace Traymetry
                 (GetAsyncKeyState(MiddleButton) & 0x8000) != 0;
         }
 
+        internal const int RawInputMessage = 0x00FF;
+        private static readonly uint RawInputDeviceSize = (uint)Marshal.SizeOf(typeof(RawInputDevice));
+        private static readonly uint RawInputHeaderSize = (uint)Marshal.SizeOf(typeof(RawInputHeader));
+        private static readonly uint RawMouseInputSize = (uint)Marshal.SizeOf(typeof(RawMouseInput));
+
+        internal static bool RegisterMenuMouseInput(IntPtr window)
+        {
+            RawInputDevice device = new RawInputDevice
+            {
+                UsagePage = 1, // Generic desktop controls
+                Usage = 2, // Mouse
+                Flags = window == IntPtr.Zero ? 0x0001U : 0x0100U, // Remove or InputSink
+                Window = window
+            };
+            return RegisterRawInputDevices(ref device, 1, RawInputDeviceSize);
+        }
+
+        internal static bool TryReadMenuMousePress(IntPtr input, out Point screen)
+        {
+            screen = Point.Empty;
+            RawMouseInput packet;
+            uint size = RawMouseInputSize;
+            const uint ReadInput = 0x10000003;
+            if (GetRawInputData(input, ReadInput, out packet, ref size, RawInputHeaderSize) != RawMouseInputSize ||
+                packet.Header.Type != 0 || (packet.Mouse.ButtonFlags & 0x0005) == 0)
+                return false;
+            int primaryDown = SystemInformation.MouseButtonsSwapped ? 0x0004 : 0x0001;
+            if ((packet.Mouse.ButtonFlags & primaryDown) == 0)
+                return false;
+            uint position = GetMessagePos();
+            screen = new Point(unchecked((short)position), unchecked((short)(position >> 16)));
+            return true;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct RawInputDevice
+        {
+            public ushort UsagePage, Usage;
+            public uint Flags;
+            public IntPtr Window;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct RawInputHeader
+        {
+            public uint Type, Size;
+            public IntPtr Device, WParam;
+        }
+
+        [StructLayout(LayoutKind.Explicit, Size = 24)]
+        private struct RawMouse
+        {
+            [FieldOffset(4)]
+            public ushort ButtonFlags;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct RawMouseInput
+        {
+            public RawInputHeader Header;
+            public RawMouse Mouse;
+        }
+
+        [DllImport("user32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool RegisterRawInputDevices(ref RawInputDevice device, uint count, uint size);
+
+        [DllImport("user32.dll")]
+        private static extern uint GetRawInputData(IntPtr input, uint command,
+            out RawMouseInput data, ref uint size, uint headerSize);
+
+        [DllImport("user32.dll")]
+        private static extern uint GetMessagePos();
+
         [StructLayout(LayoutKind.Sequential)]
         private struct LastInput
         {

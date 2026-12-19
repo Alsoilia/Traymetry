@@ -861,10 +861,7 @@ namespace Traymetry
                 // until the log showed the notice arriving 367ms after the
                 // entry was clicked, long after any count had unwound.
                 //
-                // Dismissal is not lost by ignoring it: CloseMenusOnOutsideClick
-                // polls the physical buttons and closes the menu on a press
-                // anywhere off it, which is what actually dismisses menus here
-                // and works whether or not this program held the foreground.
+                // Outside presses have their own dismissal handlers.
                 if (e.CloseReason == ToolStripDropDownCloseReason.AppFocusChange)
                 {
                     e.Cancel = true;
@@ -875,6 +872,13 @@ namespace Traymetry
                     " cancel=" + (e.Cancel ? "1" : "0") +
                     " pinned=" + (_pinned ? "1" : "0"));
             };
+            menu.VisibleChanged += delegate
+            {
+                _contextMenuOpen = menu.Visible;
+                SyncPinnedMenuInput();
+            };
+            HandleCreated += delegate { SyncPinnedMenuInput(); };
+            HandleDestroyed += delegate { SetPinnedMenuInput(false); };
             ContextMenuStrip = menu;
             AssignContextMenu(Controls, menu);
             _opacityCard.ContextMenuStrip = menu;
@@ -1316,6 +1320,14 @@ namespace Traymetry
 
         protected override void WndProc(ref Message message)
         {
+            if (message.Msg == NativeUi.RawInputMessage)
+            {
+                Point screen;
+                if (_pinnedMenuInputRegistered && NativeUi.TryReadMenuMousePress(message.LParam, out screen))
+                    CloseContextMenuOutsidePress(screen);
+                base.WndProc(ref message);
+                return;
+            }
             const int HotKey = 0x0312;
             if (message.Msg == HotKey)
             {
@@ -1760,6 +1772,7 @@ namespace Traymetry
         /// </summary>
         private IntPtr OnGlobalMouse(int code, IntPtr wParam, IntPtr lParam)
         {
+            const int LeftDown = 0x0201;
             const int RightDown = 0x0204;
             const int RightUp = 0x0205;
             const int MiddleDown = 0x0207;
@@ -1768,6 +1781,16 @@ namespace Traymetry
             if (code == 0 && _pinned && !_stopping)
             {
                 int message = wParam.ToInt32();
+                if (message == LeftDown && _contextMenuOpen)
+                {
+                    // A short click can pass between two pointer-watch ticks.
+                    // Deliver its position to the UI and pass the click through.
+                    MouseHookInput click = (MouseHookInput)Marshal.PtrToStructure(
+                        lParam, typeof(MouseHookInput));
+                    Point at = new Point(click.X, click.Y);
+                    PostToUi(delegate { CloseContextMenuOutsidePress(at); });
+                    return IntPtr.Zero;
+                }
                 // Only while the opacity card is up.  That is the one moment
                 // the wheel is plainly aimed at the widget rather than at what
                 // the widget is covering, and it is the gesture the card is
@@ -1951,6 +1974,7 @@ namespace Traymetry
         /// </summary>
         private void SyncPinnedMouseHook()
         {
+            SyncPinnedMenuInput();
             bool wanted = _pinned && Visible && !_stopping;
             if (wanted == _mouseHook.IsRunning)
                 return;
@@ -2061,6 +2085,8 @@ namespace Traymetry
 
         private readonly PinnedMouseHook _mouseHook = new PinnedMouseHook();
         private volatile HookSnapshot _hookState = new HookSnapshot();
+        private volatile bool _contextMenuOpen;
+        private bool _pinnedMenuInputRegistered;
         private bool _swallowedRightPress;
         private bool _swallowedMiddlePress;
 
@@ -3092,21 +3118,36 @@ namespace Traymetry
                 return;
             if (IsMenuOpen())
             {
-                if (!PointOverDropDown(ContextMenuStrip, cursor))
-                {
-                    DiagLog.Write("menu closed by outside click at " +
-                        cursor.X.ToString(CultureInfo.InvariantCulture) + "," +
-                        cursor.Y.ToString(CultureInfo.InvariantCulture) +
-                        " menu=" + ContextMenuStrip.Bounds +
-                        " edge=" + (pressed ? "1" : "0"));
-                    ContextMenuStrip.Close(ToolStripDropDownCloseReason.AppClicked);
-                }
+                CloseContextMenuOutsidePress(cursor);
                 return;
             }
             if (_opacityPopupVisible && _opacityCard != null &&
                 !_opacityCard.IsDisposed && !_opacityCard.Bounds.Contains(cursor) &&
                 !OverWidget(cursor))
                 CloseOpacityPopup();
+        }
+
+        private void CloseContextMenuOutsidePress(Point screen)
+        {
+            if (IsMenuOpen() && !PointOverDropDown(ContextMenuStrip, screen))
+                ContextMenuStrip.Close(ToolStripDropDownCloseReason.AppClicked);
+        }
+
+        private void SyncPinnedMenuInput()
+        {
+            SetPinnedMenuInput(_pinned && _contextMenuOpen && IsHandleCreated && !_stopping);
+        }
+
+        private void SetPinnedMenuInput(bool enabled)
+        {
+            if (enabled == _pinnedMenuInputRegistered)
+                return;
+            // Raw input keeps reporting a press when the hook is unavailable
+            // and another application's window owns the click.
+            bool registered = NativeUi.RegisterMenuMouseInput(enabled ? Handle : IntPtr.Zero);
+            _pinnedMenuInputRegistered = enabled && registered;
+            if (!registered)
+                DiagLog.Write("menu mouse input registration failed: " + Marshal.GetLastWin32Error());
         }
 
         private bool OverWidget(Point screen)
@@ -9201,6 +9242,7 @@ namespace Traymetry
         private string _download = "—";
         private string _upload = "—";
         private Color _accent = Color.FromArgb(73, 190, 198);
+        private Color _detailHighlight;
         private Rectangle _titleCaret = Rectangle.Empty;
         private bool _backgroundless;
 
@@ -9247,6 +9289,14 @@ namespace Traymetry
             Invalidate();
         }
 
+        internal void SetDetailHighlight(Color color)
+        {
+            if (_detailHighlight == color)
+                return;
+            _detailHighlight = color;
+            Invalidate();
+        }
+
         public void SetTitle(string title)
         {
             string next = title ?? String.Empty;
@@ -9267,7 +9317,7 @@ namespace Traymetry
         {
             base.OnPaint(e);
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            using (Pen border = new Pen(Color.FromArgb(49, 55, 65)))
+            using (Pen border = new Pen(_detailHighlight.IsEmpty ? Color.FromArgb(49, 55, 65) : _detailHighlight))
                 e.Graphics.DrawRectangle(border, 0, 0, Math.Max(0, Width - 1), Math.Max(0, Height - 1));
 
             if (!_networkMode && Height < 72)

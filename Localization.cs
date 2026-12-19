@@ -323,9 +323,10 @@ namespace Traymetry
             table["state.noData"] = new[] { "НЕТ ДАННЫХ", "NO DATA" };
             table["detail.vram"] = new[] { "Видеопамять", "Video memory" };
             table["detail.cpuTotal"] = new[] { "Общая загрузка   {0}", "Total load   {0}" };
-            table["detail.vramTotal"] = new[] { "Занято   {0} / {1}", "Used   {0} / {1}" };
+            table["detail.memoryTotal"] = new[] { "Занято   {0} / {1}", "Used   {0} / {1}" };
             table["detail.vramWindowsTotal"] = new[] { "Занято по Windows   {0} / {1}", "Windows reports   {0} / {1}" };
             table["detail.cpu.scale"] = new[] { "100% = все логические ядра", "100% = all logical cores" };
+            table["detail.ram.note"] = new[] { "Память в ОЗУ · общие страницы могут учитываться повторно", "Physical RAM in use · shared pages can be counted more than once" };
             table["detail.gpu.note"] = new[] { "DWM скрыт · общая память может учитываться повторно", "DWM hidden · shared allocations may be counted more than once" };
             table["detail.gpu.shown"] = new[] { "Топ-{0}   {1}", "Top {0}   {1}" };
             table["detail.gpu.others"] = new[] { "Другие ({0})   {1}", "Others ({0})   {1}" };

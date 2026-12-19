@@ -145,6 +145,41 @@ namespace Traymetry
         private static extern uint GetActiveProcessorCount(ushort group);
     }
 
+    internal static class MemoryDetailSampler
+    {
+        internal static DetailSample Read()
+        {
+            List<ProcessDetail> processes = new List<ProcessDetail>();
+            foreach (Process process in Process.GetProcesses())
+            {
+                using (process)
+                {
+                    try
+                    {
+                        if (process.Id == 0)
+                            continue;
+                        long bytes = process.WorkingSet64;
+                        if (bytes > 0)
+                            processes.Add(new ProcessDetail
+                            {
+                                ProcessId = process.Id,
+                                Name = process.ProcessName,
+                                Value = bytes
+                            });
+                    }
+                    catch (Win32Exception) { }
+                    catch (InvalidOperationException) { }
+                }
+            }
+            return new DetailSample
+            {
+                Rows = processes.OrderByDescending(row => row.Value)
+                    .ThenBy(row => row.ProcessId).Take(5).ToArray(),
+                StatusKey = processes.Count == 0 ? "detail.unavailable" : "detail.quiet"
+            };
+        }
+    }
+
     internal sealed class GpuDetailSampler : IDisposable
     {
         private static readonly Regex Instance = new Regex(

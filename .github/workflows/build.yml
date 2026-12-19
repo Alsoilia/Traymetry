@@ -26,6 +26,11 @@ jobs:
         shell: pwsh
         timeout-minutes: 4
         run: ./.github/scripts/test-sensor-install.ps1 -Executable ./artifacts/Traymetry.exe
+      - name: Test pinned menu with another foreground application
+        if: runner.environment == 'github-hosted'
+        shell: pwsh
+        timeout-minutes: 2
+        run: ./.github/scripts/test-pinned-menu.ps1 -Executable ./artifacts/Traymetry.exe
       - name: Package portable build
         shell: pwsh
         run: ./package-preview.ps1 -OutputDirectory ./artifacts -PackageName Traymetry-win-x64 -ExecutablePath ./artifacts/Traymetry.exe

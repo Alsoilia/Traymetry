@@ -83,6 +83,7 @@ namespace Traymetry
             string label = Kind == CompactCardKind.Cpu ? "CPU" :
                 Kind == CompactCardKind.Gpu ? "GPU · " + Loc.T("detail.vram") :
                 Kind == CompactCardKind.Fps ? "FPS" :
+                Kind == CompactCardKind.Memory ? Loc.T("card.memory") :
                 Loc.T(ConnectionCounts ? "detail.network.tcpTitle" : "card.network");
             DrawText(g, label, _title, Accent, new Rectangle(14, 5, Width - 58, 28), false);
             if (_closeHover)
@@ -120,7 +121,7 @@ namespace Traymetry
                 ProcessDetail row = Rows[index];
                 int y = first + index * lineHeight;
                 string amount = Kind == CompactCardKind.Cpu ? FormatPercent(row.Value) :
-                    Kind == CompactCardKind.Gpu ? FormatMemory(row.Value) :
+                    !network ? FormatMemory(row.Value) :
                     ConnectionCounts ? Loc.T("detail.network.connectionCount",
                         row.Value.ToString("0", CultureInfo.CurrentCulture)) :
                     "↓ " + FormatRate(row.Value) + "  ↑ " + FormatRate(row.Secondary);

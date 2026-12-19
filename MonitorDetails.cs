@@ -12,6 +12,7 @@ namespace Traymetry
     {
         private const int DetailPanelWidth = 460;
         private const int DetailPanelHeight = 270;
+        private const double BytesPerGiB = 1024.0 * 1024 * 1024;
         private MetricDetailPanel _inlineDetails;
         private MetricDetailPanel _popupDetails;
         private MetricDetailPanel _metricDetails;
@@ -78,7 +79,32 @@ namespace Traymetry
         private static bool SupportsDetails(CompactCardKind kind)
         {
             return kind == CompactCardKind.Cpu || kind == CompactCardKind.Gpu ||
-                kind == CompactCardKind.Network || kind == CompactCardKind.Fps;
+                kind == CompactCardKind.Network || kind == CompactCardKind.Fps ||
+                kind == CompactCardKind.Memory;
+        }
+
+        private int MemorySummaryDetailSlot { get { return _compactSlots.Length; } }
+
+        private CompactCardKind GetDetailKind(int slot)
+        {
+            return slot == MemorySummaryDetailSlot ? CompactCardKind.Memory : _compactSlotKinds[slot];
+        }
+
+        private Rectangle GetDetailAnchorBounds(int slot)
+        {
+            if (slot != MemorySummaryDetailSlot)
+            {
+                Control card = _compactSlots[slot].Card;
+                return card.Visible ? card.Bounds : Rectangle.Empty;
+            }
+            if (!_expanded || !_memorySummary.Visible)
+                return Rectangle.Empty;
+            Rectangle visible = _memorySummary.Bounds;
+            visible.Intersect(_superArea.ClientRectangle);
+            visible.Offset(_superArea.Location);
+            visible.Intersect(_detailsArea.ClientRectangle);
+            visible.Offset(_detailsArea.Location);
+            return visible.Width > 0 && visible.Height > 0 ? visible : Rectangle.Empty;
         }
 
         private int DetailSlotAt(Point client)
@@ -89,7 +115,8 @@ namespace Traymetry
                 if (_compactSlots[index].Card.Visible && _compactSlots[index].Card.Bounds.Contains(client) &&
                     SupportsDetails(_compactSlotKinds[index]))
                     return index;
-            return -1;
+            return GetDetailAnchorBounds(MemorySummaryDetailSlot).Contains(client)
+                ? MemorySummaryDetailSlot : -1;
         }
 
         private void UpdateDetailHover()
@@ -119,6 +146,10 @@ namespace Traymetry
                     slot.Column.Cursor = cursor;
                 }
             }
+            bool highlightMemory = _detailSlot == MemorySummaryDetailSlot ||
+                _hoverDetailSlot == MemorySummaryDetailSlot;
+            _memorySummary.SetDetailHighlight(highlightMemory ? GetCardAccent(CompactCardKind.Memory) : Color.Empty);
+            _memorySummary.Cursor = _hoverDetailSlot == MemorySummaryDetailSlot ? Cursors.Hand : Cursors.Default;
         }
 
         private bool TryHandleDetailPointerDown(Point client, bool nativeDoubleClick)
@@ -148,7 +179,7 @@ namespace Traymetry
         private bool HandleDetailDoubleClick(int slot, Point screen, int now, bool nativeDoubleClick)
         {
             bool secondPress = (_pendingDetailSlot < 0 || (_pendingDetailSlot == slot &&
-                _pendingDetailKind == _compactSlotKinds[slot])) && IsWidgetDoubleClick(screen, now);
+                _pendingDetailKind == GetDetailKind(slot))) && IsWidgetDoubleClick(screen, now);
             if (!secondPress && !nativeDoubleClick)
                 return false;
             CancelDetailClick();
@@ -162,7 +193,7 @@ namespace Traymetry
         private void QueueDetailClick(int slot, Point screen, int beganAt)
         {
             _pendingDetailSlot = slot;
-            _pendingDetailKind = _compactSlotKinds[slot];
+            _pendingDetailKind = GetDetailKind(slot);
             RememberWidgetPress(screen, beganAt);
             int elapsed = Math.Max(0, unchecked(Environment.TickCount - beganAt));
             _detailClickTimer.Interval = Math.Max(1, SystemInformation.DoubleClickTime - elapsed + 1);
@@ -185,8 +216,8 @@ namespace Traymetry
                 _dragClickPending = false;
             if (slot < 0 || _stopping || _pinned || !Visible || IsMenuOpen())
                 return;
-            Control card = _compactSlots[slot].Card;
-            if (card.Visible && _pendingDetailKind == _compactSlotKinds[slot])
+            Rectangle card = GetDetailAnchorBounds(slot);
+            if (!card.IsEmpty && _pendingDetailKind == GetDetailKind(slot))
                 TryHandleDetailPress(new Point(card.Left + card.Width / 2, card.Top + card.Height / 2));
         }
 
@@ -212,7 +243,7 @@ namespace Traymetry
                 return true;
 
             _detailSlot = slot;
-            Rectangle inlineBounds = GetInlineDetailBounds(_compactSlots[slot].Card);
+            Rectangle inlineBounds = GetInlineDetailBounds(GetDetailAnchorBounds(slot));
             if (inlineBounds.IsEmpty)
             {
                 EnsureDetailPopup();
@@ -222,7 +253,7 @@ namespace Traymetry
             {
                 _metricDetails = _inlineDetails;
             }
-            _metricDetails.Kind = _compactSlotKinds[slot];
+            _metricDetails.Kind = GetDetailKind(slot);
             _detailFramePid = _metricDetails.Kind == CompactCardKind.Fps && _lastFrameCard != null
                 ? _lastFrameCard.FrameProcessId : 0;
             _detailFrameSource = _detailFramePid > 0 ? _lastFrameCard.Values[3] : null;
@@ -245,7 +276,7 @@ namespace Traymetry
             return true;
         }
 
-        private Rectangle GetInlineDetailBounds(Control anchor)
+        private Rectangle GetInlineDetailBounds(Rectangle anchor)
         {
             int width = Math.Min(DetailPanelWidth, ClientSize.Width - 20);
             int y = anchor.Bottom + 8;
@@ -260,16 +291,16 @@ namespace Traymetry
         {
             if (_detailSlot < 0)
                 return;
-            Control anchor = _compactSlots[_detailSlot].Card;
-            if (_pinned || !anchor.Visible ||
-                _compactSlotKinds[_detailSlot] != _metricDetails.Kind)
+            Rectangle anchor = GetDetailAnchorBounds(_detailSlot);
+            if (_pinned || anchor.IsEmpty ||
+                GetDetailKind(_detailSlot) != _metricDetails.Kind)
             {
                 CloseMetricDetails();
                 return;
             }
             if (_metricDetails == _popupDetails)
             {
-                Rectangle card = anchor.RectangleToScreen(anchor.ClientRectangle);
+                Rectangle card = RectangleToScreen(anchor);
                 _detailPopup.Bounds = GetDetailPopupBounds(Bounds, card,
                     Screen.FromRectangle(card).WorkingArea);
                 return;
@@ -385,7 +416,9 @@ namespace Traymetry
                         }
                         while (!token.IsCancellationRequested)
                         {
-                            DetailSample sample = cpu != null ? cpu.Read() : gpu.Read(gpuName);
+                            DetailSample sample = kind == CompactCardKind.Memory
+                                ? MemoryDetailSampler.Read()
+                                : cpu != null ? cpu.Read() : gpu.Read(gpuName);
                             PublishDetailSample(session, token, sample);
                             await Task.Delay(1250, token).ConfigureAwait(false);
                         }
@@ -470,16 +503,15 @@ namespace Traymetry
             }
             else if (kind == CompactCardKind.Gpu)
             {
-                const double gib = 1024.0 * 1024 * 1024;
                 double? adapterBytes = _detailSample == null ? null : _detailSample.GpuAdapterBytes;
                 if (snapshot != null && snapshot.GpuMemoryTotalGb > 0)
                 {
-                    panel.RowScale = snapshot.GpuMemoryTotalGb * gib;
-                    double usedBytes = adapterBytes ?? snapshot.GpuMemoryUsedGb * gib;
+                    panel.RowScale = snapshot.GpuMemoryTotalGb * BytesPerGiB;
+                    double usedBytes = adapterBytes ?? snapshot.GpuMemoryUsedGb * BytesPerGiB;
                     panel.TotalFraction = usedBytes / panel.RowScale;
-                    panel.Summary = Loc.T(adapterBytes.HasValue ? "detail.vramWindowsTotal" : "detail.vramTotal",
+                    panel.Summary = Loc.T(adapterBytes.HasValue ? "detail.vramWindowsTotal" : "detail.memoryTotal",
                         MetricDetailPanel.FormatMemory(usedBytes, true),
-                        MetricDetailPanel.FormatMemory(snapshot.GpuMemoryTotalGb * gib));
+                        MetricDetailPanel.FormatMemory(panel.RowScale));
                 }
                 else if (rows.Length > 0)
                     panel.RowScale = rows[0].Value;
@@ -501,6 +533,21 @@ namespace Traymetry
                     }
                     panel.Hint = subtotal + Environment.NewLine + note;
                 }
+            }
+            else if (kind == CompactCardKind.Memory)
+            {
+                if (snapshot != null && snapshot.MemoryTotalGb > 0)
+                {
+                    panel.RowScale = snapshot.MemoryTotalGb * BytesPerGiB;
+                    double usedBytes = snapshot.MemoryUsedGb * BytesPerGiB;
+                    panel.TotalFraction = usedBytes / panel.RowScale;
+                    panel.Summary = Loc.T("detail.memoryTotal", MetricDetailPanel.FormatMemory(usedBytes),
+                        MetricDetailPanel.FormatMemory(panel.RowScale));
+                }
+                else if (rows.Length > 0)
+                    panel.RowScale = rows[0].Value;
+                if (rows.Length > 0)
+                    panel.Hint = Loc.T("detail.ram.note");
             }
             else
             {
