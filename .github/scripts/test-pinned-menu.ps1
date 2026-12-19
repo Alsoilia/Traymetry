@@ -14,14 +14,17 @@ if ($ReceiverDirectory) {
     $receiver.Text = 'Traymetry test click receiver'
     $receiver.StartPosition = 'Manual'
     $receiver.Bounds = [Drawing.Rectangle]::new(50, 180, 260, 180)
+    $receiver.TopMost = $true
     $receiver.Add_Shown({
         $receiver.Activate()
-        [IO.File]::WriteAllText((Join-Path $ReceiverDirectory 'ready'), '')
+        $center = $receiver.PointToScreen([Drawing.Point]::new(
+            [int]($receiver.ClientSize.Width / 2), [int]($receiver.ClientSize.Height / 2)))
+        [IO.File]::WriteAllText((Join-Path $ReceiverDirectory 'ready'), "$($center.X),$($center.Y)")
     })
     $receiver.Add_MouseDown({
         param($sender, $eventArgs)
         if ($eventArgs.Button -eq [Windows.Forms.MouseButtons]::Left) {
-            [IO.File]::WriteAllText((Join-Path $ReceiverDirectory 'clicked'), '')
+            [IO.File]::AppendAllText((Join-Path $ReceiverDirectory 'clicks'), 'click' + [Environment]::NewLine)
         }
     })
     [Windows.Forms.Application]::Run($receiver)
@@ -32,11 +35,23 @@ Add-Type -TypeDefinition @'
 using System.Runtime.InteropServices;
 public static class MenuTestMouse
 {
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Point { public int X, Y; }
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")]
     public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, System.UIntPtr extra);
+    [DllImport("user32.dll")]
+    private static extern System.IntPtr WindowFromPoint(Point point);
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(System.IntPtr window, out uint pid);
+    public static uint ProcessAt(int x, int y)
+    {
+        uint pid;
+        GetWindowThreadProcessId(WindowFromPoint(new Point { X = x, Y = y }), out pid);
+        return pid;
+    }
 }
 '@
 
@@ -48,6 +63,12 @@ function Wait-Until([scriptblock]$Condition, [string]$Failure) {
         Start-Sleep -Milliseconds 15
     } while ([DateTime]::UtcNow -lt $deadline)
     throw $Failure
+}
+
+function Click-At([int]$X, [int]$Y) {
+    if (![MenuTestMouse]::SetCursorPos($X, $Y)) { throw 'Could not move the runner cursor' }
+    [MenuTestMouse]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
+    [MenuTestMouse]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
 }
 
 $binary = (Resolve-Path -LiteralPath $Executable).Path
@@ -66,6 +87,13 @@ try {
         '-NoProfile', '-STA', '-File', "`"$PSCommandPath`"", '-ReceiverDirectory', "`"$receiverPath`""
     )
     Wait-Until { Test-Path -LiteralPath (Join-Path $receiverPath 'ready') } 'Second application did not open'
+    [int]$clickX, [int]$clickY = (Get-Content -LiteralPath (Join-Path $receiverPath 'ready')) -split ','
+    $clicks = Join-Path $receiverPath 'clicks'
+    if ([MenuTestMouse]::ProcessAt($clickX, $clickY) -ne $other.Id) {
+        throw 'The test point is covered by a different window'
+    }
+    Click-At $clickX $clickY
+    Wait-Until { Test-Path -LiteralPath $clicks } 'The runner did not deliver the control click to the second process'
     $null = $widget.Handle
     $formType.GetField('_pointerWatch', $instance).GetValue($widget).Stop()
     $formType.GetField('_pinned', $instance).SetValue($widget, $true)
@@ -75,15 +103,18 @@ try {
     if (!$menu.Visible -or !$formType.GetField('_pinnedMenuInputRegistered', $instance).GetValue($widget)) {
         throw 'Pinned menu did not open with a registered raw-input receiver'
     }
-    if (![MenuTestMouse]::SetCursorPos(120, 265)) { throw 'Could not move the runner cursor' }
-    [MenuTestMouse]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
-    [MenuTestMouse]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
-    Wait-Until { Test-Path -LiteralPath (Join-Path $receiverPath 'clicked') } 'The other process did not receive the click'
+    if ([MenuTestMouse]::ProcessAt($clickX, $clickY) -ne $other.Id) {
+        throw 'The pinned menu covered the test point'
+    }
+    Click-At $clickX $clickY
     Wait-Until { !$menu.Visible } 'Pinned backgroundless menu stayed open after a click in another process'
     if ($formType.GetField('_pinnedMenuInputRegistered', $instance).GetValue($widget)) {
         throw 'Mouse input stayed registered after the menu closed'
     }
-    'A left click reached the other process and closed the pinned backgroundless menu.'
+    $previousClicks = @(Get-Content -LiteralPath $clicks).Count
+    Click-At $clickX $clickY
+    Wait-Until { @(Get-Content -LiteralPath $clicks).Count -gt $previousClicks } 'The other process stopped receiving clicks after dismissal'
+    'The pinned backgroundless menu closed on a click outside it, over another process.'
 } finally {
     [Windows.Forms.Cursor]::Position = $savedCursor
     $widget.ContextMenuStrip.Close()
