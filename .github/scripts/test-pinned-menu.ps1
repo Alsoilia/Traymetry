@@ -152,6 +152,13 @@ try {
     $menu.Show([Drawing.Point]::new(380, 200))
     [Windows.Forms.Application]::DoEvents()
     if (!$menu.Visible) { throw 'The menu did not stay open before switching applications' }
+    $submenu = $formType.GetField('_headerMenu', $instance).GetValue($widget)
+    $submenu.ShowDropDown()
+    $menu.Close([Windows.Forms.ToolStripDropDownCloseReason]::AppFocusChange)
+    [Windows.Forms.Application]::DoEvents()
+    if (!$menu.Visible -or !$submenu.DropDown.Visible) {
+        throw 'The menu closed during an internal focus change'
+    }
     if ([MenuTestMouse]::GetForegroundWindow() -eq $receiverHandle) {
         throw 'The receiver already had focus before the switch'
     }
@@ -160,6 +167,7 @@ try {
     Wait-Until { [MenuTestMouse]::GetForegroundWindow() -eq $receiverHandle } 'Could not switch focus to the other process'
     'Switched foreground to another process while testing the open menu.'
     Wait-Until { !$menu.Visible } 'The pinned menu stayed open after a foreground switch without an outside click'
+    if ($submenu.DropDown.Visible) { throw 'A submenu stayed open after the foreground switch' }
     if (@(Get-Content -LiteralPath $clicks).Count -ne $previousClicks) {
         throw 'A mouse click was delivered during the focus-only test'
     }

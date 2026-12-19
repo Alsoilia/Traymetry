@@ -843,26 +843,13 @@ namespace Traymetry
             // widget is not about what the entry does, it is about the menu
             // being a menu over a topmost window.
             RaiseWhenOpened(menu);
-            // The framework knows exactly why it is closing a drop-down and
-            // never says so out loud.  A menu that goes when a switch inside it
-            // is used is one of five different faults depending on the reason,
-            // and guessing between them has cost more than writing it down.
+            menu.Opening += delegate { _menuOpeningForeground = GetForegroundWindow(); };
             menu.Closing += delegate(object sender, ToolStripDropDownClosingEventArgs e)
             {
-                // A menu goes when the program's active window changes, and for
-                // this program that is not evidence the user has finished with
-                // it.  The widget gives up the foreground on purpose - the
-                // catcher takes the click without activating, and pinned the
-                // click goes through to whatever is underneath - so activation
-                // moves away constantly while the menu is plainly still being
-                // used.  Worse, the entries themselves cause it: showing or
-                // hiding the catcher, re-cutting its shape, re-stating the
-                // band.  This was guarded by a depth count around those calls
-                // until the log showed the notice arriving 367ms after the
-                // entry was clicked, long after any count had unwound.
-                //
-                // Outside presses have their own dismissal handlers.
-                if (e.CloseReason == ToolStripDropDownCloseReason.AppFocusChange)
+                // A non-activating menu can get a WinForms focus change on open
+                // or when a setting moves the widget's windows.
+                if (e.CloseReason == ToolStripDropDownCloseReason.AppFocusChange &&
+                    !HasMenuForegroundChanged())
                 {
                     e.Cancel = true;
                     DiagLog.Write("menu kept through a focus change");
@@ -2086,6 +2073,7 @@ namespace Traymetry
         private readonly PinnedMouseHook _mouseHook = new PinnedMouseHook();
         private volatile HookSnapshot _hookState = new HookSnapshot();
         private volatile bool _contextMenuOpen;
+        private IntPtr _menuOpeningForeground;
         private bool _pinnedMenuInputRegistered;
         private bool _swallowedRightPress;
         private bool _swallowedMiddlePress;
@@ -3083,7 +3071,7 @@ namespace Traymetry
         }
 
         /// <summary>
-        /// Closes a menu the user has clicked away from.  A drop-down normally
+        /// Closes a menu the user has switched or clicked away from. A drop-down normally
         /// goes when its owner loses activation, but a right click on the
         /// widget need not have made this program the foreground one - over the
         /// catcher it deliberately does not - and a click in another program
@@ -3108,23 +3096,29 @@ namespace Traymetry
             // about which press was the most recent one.
             if (pressed)
                 _widgetClickedLast = OverWidget(cursor);
-            // Dismissal, though, is asked of the button being down at all and
-            // not of the edge.  A click lasts a tenth of a second and this runs
-            // every fortieth, which is plenty - right up until the widget stalls
-            // for a second, and then the whole press falls into the gap, no edge
-            // is ever seen, and the menu stands there until something else
-            // closes it.  Held down and outside is the same instruction.
-            if (!down)
-                return;
             if (IsMenuOpen())
             {
-                CloseContextMenuOutsidePress(cursor);
+                if (HasMenuForegroundChanged())
+                    ContextMenuStrip.Close(ToolStripDropDownCloseReason.AppFocusChange);
+                else if (down)
+                    CloseContextMenuOutsidePress(cursor);
                 return;
             }
-            if (_opacityPopupVisible && _opacityCard != null &&
+            if (down && _opacityPopupVisible && _opacityCard != null &&
                 !_opacityCard.IsDisposed && !_opacityCard.Bounds.Contains(cursor) &&
                 !OverWidget(cursor))
                 CloseOpacityPopup();
+        }
+
+        private bool HasMenuForegroundChanged()
+        {
+            IntPtr foreground = GetForegroundWindow();
+            if (foreground == IntPtr.Zero || foreground == _menuOpeningForeground)
+                return false;
+
+            uint processId;
+            return GetWindowThreadProcessId(foreground, out processId) != 0 &&
+                processId != (uint)_currentProcessId;
         }
 
         private void CloseContextMenuOutsidePress(Point screen)
@@ -6832,11 +6826,8 @@ namespace Traymetry
             // to right-click and no way to reach the pin.
             bool shouldShow = (_backgroundless || _pinned) && Visible &&
                 WindowState != FormWindowState.Minimized;
-            // Showing or hiding a window shifts the foreground, and an open menu
-            // closes on that - AppFocusChange, which is not a click and cannot
-            // be cancelled without swallowing every real focus change with it.
-            // The catcher has nothing to catch while a menu is up anyway: the
-            // menu holds the input until it closes, and it is synced then.
+            // Defer the catcher's visibility change until the open menu no
+            // longer needs its activation and stacking order.
             if (shouldShow != _backgroundHitForm.Visible && IsMenuOpen())
             {
                 DeferCatcherSync();
