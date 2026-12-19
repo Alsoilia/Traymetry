@@ -31,13 +31,14 @@ try {{
 '@ -f $testDirectory.Replace("'", "''"), $testScript.Replace("'", "''"), $binary.Replace("'", "''")
 $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($observerScript))
 $powershell = Join-Path $env:WINDIR 'System32/WindowsPowerShell/v1.0/powershell.exe'
+$observerShell = (Get-Process -Id $PID).Path
 
 $receiver = $null
 try {
     $receiver = Start-Process -FilePath $powershell -WindowStyle Hidden -PassThru -ArgumentList @(
         '-NoProfile', '-STA', '-File', "`"$testScript`"", '-ReceiverDirectory', "`"$testDirectory`""
     )
-    $exitCode = [RestrictedTestProcess]::Run($powershell, "-NoProfile -STA -EncodedCommand $encoded", $testDirectory)
+    $exitCode = [RestrictedTestProcess]::Run($observerShell, "-NoProfile -STA -EncodedCommand $encoded", $testDirectory)
     $log = Join-Path $testDirectory 'observer.log'
     if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log }
     if ($exitCode -ne 0) { throw ('The elevated-window test returned 0x{0:X8}.' -f $exitCode) }

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.10.2
+
+- Close the context menu when another window takes focus, including windows
+  running as administrator. Pinned widgets continue to let clicks through.
+
 ## 0.10.1
 
 - Click Memory to see the five processes using the most physical RAM.

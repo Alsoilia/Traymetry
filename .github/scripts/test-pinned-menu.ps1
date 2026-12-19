@@ -27,6 +27,8 @@ public static class MenuTestMouse
     private static extern System.IntPtr WindowFromPoint(Point point);
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(System.IntPtr window, out uint pid);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongW", ExactSpelling = true)]
+    private static extern int GetWindowLong(System.IntPtr window, int index);
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool ShowWindowAsync(System.IntPtr window, int command);
@@ -46,6 +48,10 @@ public static class MenuTestMouse
         uint pid;
         GetWindowThreadProcessId(WindowFromPoint(new Point { X = x, Y = y }), out pid);
         return pid;
+    }
+    public static bool IsClickThrough(System.IntPtr window)
+    {
+        return (GetWindowLong(window, -20) & 0x20) != 0;
     }
 }
 '@
@@ -132,6 +138,8 @@ try {
     $rawInput = $formType.GetField('_pinnedMenuInputRegistered', $instance)
     $formType.GetField('_pinned', $instance).SetValue($widget, $true)
     $formType.GetField('_backgroundless', $instance).SetValue($widget, $true)
+    $null = $formType.GetMethod('SyncPinnedClickThrough', $instance).Invoke($widget, @())
+    if (![MenuTestMouse]::IsClickThrough($widget.Handle)) { throw 'The pinned window is not click-through' }
     $menu = $widget.ContextMenuStrip
     if ($ElevatedReceiverDirectory) {
         $observerIntegrity = Get-IntegrityLevel
@@ -195,6 +203,7 @@ try {
     if ($rawInput.GetValue($widget)) {
         throw 'Mouse input stayed registered after the foreground switch closed the menu'
     }
+    if (![MenuTestMouse]::IsClickThrough($widget.Handle)) { throw 'Closing the menu made the pinned widget clickable' }
     'The pinned backgroundless menu closed after switching applications without clicking.'
 } finally {
     [Windows.Forms.Cursor]::Position = $savedCursor
