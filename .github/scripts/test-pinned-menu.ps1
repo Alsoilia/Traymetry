@@ -53,6 +53,11 @@ public static class MenuTestMouse
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool IsWindowVisible(System.IntPtr window);
     [DllImport("user32.dll")]
+    public static extern System.IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool SetForegroundWindow(System.IntPtr window);
+    [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool GetWindowRect(System.IntPtr window, out Bounds bounds);
     public static uint ProcessAt(int x, int y)
@@ -90,6 +95,7 @@ $widget = [Activator]::CreateInstance($formType)
 $receiverPath = Join-Path $env:RUNNER_TEMP ('traymetry-receiver-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $receiverPath | Out-Null
 $other = $null
+$origin = $null
 $savedCursor = [Windows.Forms.Cursor]::Position
 try {
     $other = Start-Process -FilePath powershell.exe -WindowStyle Hidden -PassThru -ArgumentList @(
@@ -131,10 +137,41 @@ try {
     Click-At $clickX $clickY
     Wait-Until { @(Get-Content -LiteralPath $clicks).Count -gt $previousClicks } 'The other process stopped receiving clicks after dismissal'
     'The pinned backgroundless menu closed on a click outside it, over another process.'
+
+    $origin = [Windows.Forms.Form]::new()
+    $origin.Text = 'Traymetry test starting window'
+    $origin.StartPosition = 'Manual'
+    $origin.Bounds = [Drawing.Rectangle]::new(50, 30, 260, 125)
+    $origin.TopMost = $true
+    $origin.Show()
+    Click-At 160 100
+    Wait-Until { [MenuTestMouse]::GetForegroundWindow() -eq $origin.Handle } 'The starting window never received focus'
+
+    $pointerWatch = $formType.GetField('_pointerWatch', $instance).GetValue($widget)
+    $pointerWatch.Start()
+    $menu.Show([Drawing.Point]::new(380, 200))
+    [Windows.Forms.Application]::DoEvents()
+    if (!$menu.Visible) { throw 'The menu did not stay open before switching applications' }
+    if ([MenuTestMouse]::GetForegroundWindow() -eq $receiverHandle) {
+        throw 'The receiver already had focus before the switch'
+    }
+    $previousClicks = @(Get-Content -LiteralPath $clicks).Count
+    $null = [MenuTestMouse]::SetForegroundWindow($receiverHandle)
+    Wait-Until { [MenuTestMouse]::GetForegroundWindow() -eq $receiverHandle } 'Could not switch focus to the other process'
+    'Switched foreground to another process while testing the open menu.'
+    Wait-Until { !$menu.Visible } 'The pinned menu stayed open after a foreground switch without an outside click'
+    if (@(Get-Content -LiteralPath $clicks).Count -ne $previousClicks) {
+        throw 'A mouse click was delivered during the focus-only test'
+    }
+    if ($formType.GetField('_pinnedMenuInputRegistered', $instance).GetValue($widget)) {
+        throw 'Mouse input stayed registered after the foreground switch closed the menu'
+    }
+    'The pinned backgroundless menu closed after switching applications without clicking.'
 } finally {
     [Windows.Forms.Cursor]::Position = $savedCursor
     $widget.ContextMenuStrip.Close()
     [Windows.Forms.Application]::RemoveMessageFilter($widget)
     $widget.Dispose()
+    if ($origin) { $origin.Dispose() }
     if ($other -and !$other.HasExited) { $other.Kill() }
 }
