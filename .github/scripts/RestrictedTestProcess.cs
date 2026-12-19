@@ -16,51 +16,44 @@ public static class RestrictedTestProcess
     {
         using (WindowsIdentity identity = WindowsIdentity.GetCurrent(TokenAccessLevels.MaximumAllowed))
         {
-            SecurityIdentifier administrators = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
-            byte[] adminSid = new byte[administrators.BinaryLength];
-            administrators.GetBinaryForm(adminSid, 0);
-            GCHandle pinnedSid = GCHandle.Alloc(adminSid, GCHandleType.Pinned);
-            try
+            // Keep the runner's group membership for its desktop ACL. UIPI
+            // distinguishes the two test processes by their integrity labels.
+            SafeAccessTokenHandle restricted;
+            if (!CreateRestrictedToken(identity.AccessToken, DisableMaxPrivilege, 0, IntPtr.Zero,
+                0, IntPtr.Zero, 0, IntPtr.Zero, out restricted))
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "CreateRestrictedToken");
+            using (restricted)
             {
-                SidAndAttributes disabled = new SidAndAttributes { Sid = pinnedSid.AddrOfPinnedObject() };
-                SafeAccessTokenHandle restricted;
-                if (!CreateRestrictedToken(identity.AccessToken, DisableMaxPrivilege, 1, ref disabled,
-                    0, IntPtr.Zero, 0, IntPtr.Zero, out restricted))
-                    throw new Win32Exception(Marshal.GetLastWin32Error(), "CreateRestrictedToken");
-                using (restricted)
+                SetMediumIntegrity(restricted);
+                StartupInfo startup = new StartupInfo
                 {
-                    SetMediumIntegrity(restricted);
-                    StartupInfo startup = new StartupInfo
+                    Size = Marshal.SizeOf<StartupInfo>(),
+                    Desktop = @"winsta0\default"
+                };
+                ProcessInformation child;
+                StringBuilder command = new StringBuilder("\"" + executable + "\" " + arguments);
+                if (!CreateProcessAsUser(restricted, executable, command, IntPtr.Zero, IntPtr.Zero,
+                    false, CreateNoWindow, IntPtr.Zero, workingDirectory, ref startup, out child))
+                    throw new Win32Exception(Marshal.GetLastWin32Error(), "CreateProcessAsUser");
+                try
+                {
+                    uint wait = WaitForSingleObject(child.Process, 45000);
+                    if (wait == 258) // WAIT_TIMEOUT
                     {
-                        Size = Marshal.SizeOf<StartupInfo>(),
-                        Desktop = @"winsta0\default"
-                    };
-                    ProcessInformation child;
-                    StringBuilder command = new StringBuilder("\"" + executable + "\" " + arguments);
-                    if (!CreateProcessAsUser(restricted, executable, command, IntPtr.Zero, IntPtr.Zero,
-                        false, CreateNoWindow, IntPtr.Zero, workingDirectory, ref startup, out child))
-                        throw new Win32Exception(Marshal.GetLastWin32Error(), "CreateProcessAsUser");
-                    try
-                    {
-                        uint wait = WaitForSingleObject(child.Process, 45000);
-                        if (wait == 258) // WAIT_TIMEOUT
-                        {
-                            TerminateProcess(child.Process, 1);
-                            throw new TimeoutException("The medium-integrity test timed out.");
-                        }
-                        uint exitCode;
-                        if (wait != 0 || !GetExitCodeProcess(child.Process, out exitCode))
-                            throw new Win32Exception(Marshal.GetLastWin32Error(), "Read test process exit code");
-                        return exitCode;
+                        TerminateProcess(child.Process, 1);
+                        throw new TimeoutException("The medium-integrity test timed out.");
                     }
-                    finally
-                    {
-                        CloseHandle(child.Thread);
-                        CloseHandle(child.Process);
-                    }
+                    uint exitCode;
+                    if (wait != 0 || !GetExitCodeProcess(child.Process, out exitCode))
+                        throw new Win32Exception(Marshal.GetLastWin32Error(), "Read test process exit code");
+                    return exitCode;
+                }
+                finally
+                {
+                    CloseHandle(child.Thread);
+                    CloseHandle(child.Process);
                 }
             }
-            finally { pinnedSid.Free(); }
         }
     }
 
@@ -109,7 +102,7 @@ public static class RestrictedTestProcess
 
     [DllImport("advapi32.dll", SetLastError = true)]
     private static extern bool CreateRestrictedToken(SafeAccessTokenHandle existing, uint flags,
-        uint disabledCount, ref SidAndAttributes disabled, uint deletedCount, IntPtr deleted,
+        uint disabledCount, IntPtr disabled, uint deletedCount, IntPtr deleted,
         uint restrictedCount, IntPtr restricted, out SafeAccessTokenHandle token);
 
     [DllImport("advapi32.dll", SetLastError = true)]
