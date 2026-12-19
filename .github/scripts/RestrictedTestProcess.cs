@@ -1,6 +1,5 @@
 using System;
 using System.ComponentModel;
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Text;
@@ -13,7 +12,7 @@ public static class RestrictedTestProcess
     private const int TokenIntegrityLevel = 25;
     private const uint CreateNoWindow = 0x08000000;
 
-    public static Process Start(string executable, string arguments, string workingDirectory)
+    public static uint Run(string executable, string arguments, string workingDirectory)
     {
         using (WindowsIdentity identity = WindowsIdentity.GetCurrent(TokenAccessLevels.MaximumAllowed))
         {
@@ -41,7 +40,19 @@ public static class RestrictedTestProcess
                     if (!CreateProcessAsUser(restricted, executable, command, IntPtr.Zero, IntPtr.Zero,
                         false, CreateNoWindow, IntPtr.Zero, workingDirectory, ref startup, out child))
                         throw new Win32Exception(Marshal.GetLastWin32Error(), "CreateProcessAsUser");
-                    try { return Process.GetProcessById(child.ProcessId); }
+                    try
+                    {
+                        uint wait = WaitForSingleObject(child.Process, 45000);
+                        if (wait == 258) // WAIT_TIMEOUT
+                        {
+                            TerminateProcess(child.Process, 1);
+                            throw new TimeoutException("The medium-integrity test timed out.");
+                        }
+                        uint exitCode;
+                        if (wait != 0 || !GetExitCodeProcess(child.Process, out exitCode))
+                            throw new Win32Exception(Marshal.GetLastWin32Error(), "Read test process exit code");
+                        return exitCode;
+                    }
                     finally
                     {
                         CloseHandle(child.Thread);
@@ -113,4 +124,13 @@ public static class RestrictedTestProcess
 
     [DllImport("kernel32.dll")]
     private static extern bool CloseHandle(IntPtr handle);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetExitCodeProcess(IntPtr process, out uint exitCode);
+
+    [DllImport("kernel32.dll")]
+    private static extern bool TerminateProcess(IntPtr process, uint exitCode);
 }
