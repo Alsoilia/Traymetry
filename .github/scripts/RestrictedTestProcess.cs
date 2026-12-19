@@ -13,7 +13,7 @@ public static class RestrictedTestProcess
     private const int TokenIntegrityLevel = 25;
     private const uint CreateNoWindow = 0x08000000;
 
-    public static Process Start(string executable, string arguments)
+    public static Process Start(string executable, string arguments, string workingDirectory)
     {
         using (WindowsIdentity identity = WindowsIdentity.GetCurrent(TokenAccessLevels.MaximumAllowed))
         {
@@ -31,11 +31,15 @@ public static class RestrictedTestProcess
                 using (restricted)
                 {
                     SetMediumIntegrity(restricted);
-                    StartupInfo startup = new StartupInfo { Size = Marshal.SizeOf<StartupInfo>() };
+                    StartupInfo startup = new StartupInfo
+                    {
+                        Size = Marshal.SizeOf<StartupInfo>(),
+                        Desktop = @"winsta0\default"
+                    };
                     ProcessInformation child;
                     StringBuilder command = new StringBuilder("\"" + executable + "\" " + arguments);
                     if (!CreateProcessAsUser(restricted, executable, command, IntPtr.Zero, IntPtr.Zero,
-                        false, CreateNoWindow, IntPtr.Zero, null, ref startup, out child))
+                        false, CreateNoWindow, IntPtr.Zero, workingDirectory, ref startup, out child))
                         throw new Win32Exception(Marshal.GetLastWin32Error(), "CreateProcessAsUser");
                     try { return Process.GetProcessById(child.ProcessId); }
                     finally
