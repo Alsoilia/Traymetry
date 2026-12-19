@@ -17,9 +17,7 @@ if ($ReceiverDirectory) {
     $receiver.TopMost = $true
     $receiver.Add_Shown({
         $receiver.Activate()
-        $center = $receiver.PointToScreen([Drawing.Point]::new(
-            [int]($receiver.ClientSize.Width / 2), [int]($receiver.ClientSize.Height / 2)))
-        [IO.File]::WriteAllText((Join-Path $ReceiverDirectory 'ready'), "$($center.X),$($center.Y)")
+        [IO.File]::WriteAllText((Join-Path $ReceiverDirectory 'ready'), $receiver.Handle.ToInt64().ToString())
     })
     $receiver.Add_MouseDown({
         param($sender, $eventArgs)
@@ -37,6 +35,8 @@ public static class MenuTestMouse
 {
     [StructLayout(LayoutKind.Sequential)]
     private struct Point { public int X, Y; }
+    [StructLayout(LayoutKind.Sequential)]
+    public struct Bounds { public int Left, Top, Right, Bottom; }
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool SetCursorPos(int x, int y);
@@ -46,6 +46,15 @@ public static class MenuTestMouse
     private static extern System.IntPtr WindowFromPoint(Point point);
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(System.IntPtr window, out uint pid);
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool ShowWindowAsync(System.IntPtr window, int command);
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool IsWindowVisible(System.IntPtr window);
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool GetWindowRect(System.IntPtr window, out Bounds bounds);
     public static uint ProcessAt(int x, int y)
     {
         uint pid;
@@ -87,10 +96,17 @@ try {
         '-NoProfile', '-STA', '-File', "`"$PSCommandPath`"", '-ReceiverDirectory', "`"$receiverPath`""
     )
     Wait-Until { Test-Path -LiteralPath (Join-Path $receiverPath 'ready') } 'Second application did not open'
-    [int]$clickX, [int]$clickY = (Get-Content -LiteralPath (Join-Path $receiverPath 'ready')) -split ','
+    $receiverHandle = [IntPtr][long](Get-Content -LiteralPath (Join-Path $receiverPath 'ready'))
+    $null = [MenuTestMouse]::ShowWindowAsync($receiverHandle, 5)
+    Wait-Until { [MenuTestMouse]::IsWindowVisible($receiverHandle) } 'Receiver window remained hidden'
+    $bounds = [MenuTestMouse+Bounds]::new()
+    if (![MenuTestMouse]::GetWindowRect($receiverHandle, [ref]$bounds)) { throw 'No receiver bounds' }
+    $clickX = [int](($bounds.Left + $bounds.Right) / 2)
+    $clickY = [int](($bounds.Top + $bounds.Bottom) / 2)
     $clicks = Join-Path $receiverPath 'clicks'
     if ([MenuTestMouse]::ProcessAt($clickX, $clickY) -ne $other.Id) {
-        throw 'The test point is covered by a different window'
+        $targetProcess = [MenuTestMouse]::ProcessAt($clickX, $clickY)
+        throw "Test point ($clickX,$clickY) belongs to PID $targetProcess. Expected PID $($other.Id)."
     }
     Click-At $clickX $clickY
     Wait-Until { Test-Path -LiteralPath $clicks } 'The runner did not deliver the control click to the second process'
